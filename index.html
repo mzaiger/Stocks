@@ -100,7 +100,7 @@
     <div class="updated-row"><span id="lastUpdated">Last updated: —</span><button class="refresh-btn" id="refreshBtn" type="button">Refresh</button></div>
   </div>
   <h1>Stock Board</h1>
-  <p class="sub">Stocks that are moving, heavily traded and talked about, from the latest snapshot (taken every 15 minutes on business days, pre-market through after-hours). <b>Gainers</b> are the biggest gains, <b>Losers</b> the biggest drops, <b>Most Active</b> the heaviest trading, <b>Buzz</b> the most Reddit mentions. The <b>All</b> tab only lists stocks that are on <b>at least 2 of the 4 rankings</b>. Sort by <b>Newest</b> (stocks that started trending most recently, shown as “35m ago” on each tile) or by <b>Ranking</b>. Each tile has a short AI summary of why the stock is trending, rewritten on every update from recent headlines. The <b>All</b> tab starts with the <b>S&amp;P 500, Dow and Nasdaq</b>, pinned above the ranked stocks. Star a stock to keep it handy. Small and penny stocks are filtered out.</p>
+  <p class="sub">Stocks that are moving, heavily traded and talked about, from the latest snapshot (taken every 15 minutes on business days, from Sunday 9 PM to Friday 8 PM Eastern: overnight, pre-market, regular hours and after-hours). <b>Gainers</b> are the biggest gains, <b>Losers</b> the biggest drops, <b>Most Active</b> the heaviest trading, <b>Buzz</b> the most Reddit mentions. The <b>All</b> tab only lists stocks that are on <b>at least 2 of the 4 rankings</b>. Sort by <b>Newest</b> (stocks that started trending most recently, shown as “35m ago” on each tile) or by <b>Ranking</b>. Each tile has a short AI summary of why the stock is trending, rewritten on every update from recent headlines. The <b>All</b> tab starts with the <b>S&amp;P 500, Dow and Nasdaq</b>, pinned above the ranked stocks. Star a stock to keep it handy. Small and penny stocks are filtered out.</p>
 </header>
 <main>
   <div class="controls">
@@ -130,7 +130,8 @@ const TABS = [
   { k: 'act',  l: 'Most Active', i: 2, short: 'dollars traded', hint: 'Dollars traded, for stocks on the most-active list ($1M = 0, $10B = 100)' },
   { k: 'buzz', l: 'Buzz',        i: 3, short: 'Reddit mentions', hint: 'Reddit mentions in the last 24 hours, relative to the most-mentioned stock' },
 ];
-const SESSIONS = { pre: 'Pre-market', reg: 'Market open', post: 'After-hours', closed: 'Market closed' };
+const SESSIONS = { ovn: 'Overnight', pre: 'Pre-market', reg: 'Market open', post: 'After-hours', closed: 'Market closed' };
+const EXT = { pre: ['Pre', 'Pre-market'], post: ['AH', 'After-hours'], ovn: ['ON', 'Overnight'] };      // badge and name of each extended-hours session
 const DIR = (() => { const d = new URLSearchParams(location.search).get('data'); return d && /^[\w-]+$/.test(d) ? d : 'data'; })();
 const $ = id => document.getElementById(id);
 const ESC = { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' };
@@ -167,7 +168,9 @@ async function loadData() {
   showStatus();
 }
 function showStatus() {
-  $('lastUpdated').textContent = board && board.asof ? `Latest snapshot: ${etTime(board.asof)} · ${SESSIONS[board.session] || ''} · ${ago(board.asof)}` : 'Last updated: not yet';
+  // overnight a snapshot is only saved when something changed, so also say when the data was last checked
+  const checked = board && board.updated && board.asof && new Date(board.updated) - new Date(board.asof) > 20 * 60000 ? ` · checked ${ago(board.updated)}` : '';
+  $('lastUpdated').textContent = board && board.asof ? `Latest snapshot: ${etTime(board.asof)} · ${SESSIONS[board.session] || ''} · ${ago(board.asof)}${checked}` : 'Last updated: not yet';
 }
 
 function safeUrl(u) { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x : null; } catch { return null; } }
@@ -204,11 +207,11 @@ function cardHtml(sym, st, sc, rank, tabDef, ranks) {
   const pts = v => v == null ? '' : (v > 0 ? '+' : '') + v.toFixed(2);
   const arrow = v => v > 0 ? '▲' : v < 0 ? '▼' : '';
   const cls = v => v > 0 ? 'up' : v < 0 ? 'down' : '';
-  const extName = st.ext === 'pre' ? 'Pre' : 'AH', extFull = st.ext === 'pre' ? 'Pre-market price and change' : 'After-hours price and change';
+  const [extName, extWord] = EXT[st.ext] || EXT.post, extFull = extWord + ' price and change';
   const hasExt = !!(st.ext && st.rp != null);
   // line 1: the regular-session price with its point and percent change; line 2 (pre-market / after-hours only): that price and change
   const regPrice = hasExt ? st.rp : st.p, regPct = hasExt ? st.rc : (st.rc != null ? st.rc : st.c);
-  const line = (px, d, pct, extra) => `<div class="pline${extra ? ' ext' : ''}" title="${extra ? extFull : (hasExt ? 'Regular-session price and change' + (st.ext === 'pre' ? ' (the last close)' : '') : 'Price and change since the previous close')}">${extra ? `<i>${extName}</i>` : ''}<span class="px">${usd(px)}</span>${pct == null ? '' : `<span class="dlt ${cls(pct)}">${d == null ? '' : pts(d) + ' '}${sign(pct)} ${arrow(pct)}</span>`}</div>`;
+  const line = (px, d, pct, extra) => `<div class="pline${extra ? ' ext' : ''}" title="${extra ? extFull : (hasExt ? 'Regular-session price and change' + (st.ext === 'pre' || st.ext === 'ovn' ? ' (the last close)' : '') : 'Price and change since the previous close')}">${extra ? `<i>${extName}</i>` : ''}<span class="px">${usd(px)}</span>${pct == null ? '' : `<span class="dlt ${cls(pct)}">${d == null ? '' : pts(d) + ' '}${sign(pct)} ${arrow(pct)}</span>`}</div>`;
   const priceBox = `<div class="pricebox">${line(regPrice, st.rch, regPct, false)}${hasExt ? line(st.p, st.ech, st.ec, true) : ''}</div>`;
   const chg = st.rc != null ? st.rc : st.c;
   const rk = (i, what) => `<span class="rk" title="Rank on the ${what} tab">${ranks[i].get(sym) ? '#' + ranks[i].get(sym) : '—'}</span>`;
@@ -223,7 +226,7 @@ function cardHtml(sym, st, sc, rank, tabDef, ranks) {
       <p class="name" title="${st.x ? esc(st.x) : ''}">${esc(st.n || '')}${st.mc ? ` · ${money(st.mc)}` : ''}</p>
       ${st.why ? `<p class="why" title="${st.why_t ? 'Written ' + esc(agoText(st.why_t)) : ''}">${esc(st.why)}</p>` : ''}
       <div class="chips">
-        <div class="chip" title="The regular-session change, which Gainers and Losers are ranked on${st.ext ? ' (the ' + (st.ext === 'pre' ? 'pre-market' : 'after-hours') + ' change is on the price line)' : ''}"><small>Chg</small><span class="val ${cls(chg)}">${chg == null ? '—' : sign(chg)}</span>${ranks[0].get(sym) || !ranks[1].get(sym) ? rk(0, 'Gainers') : rk(1, 'Losers')}</div>
+        <div class="chip" title="The regular-session change, which Gainers and Losers are ranked on${st.ext ? ' (the ' + extWord.toLowerCase() + ' change is on the price line)' : ''}"><small>Chg</small><span class="val ${cls(chg)}">${chg == null ? '—' : sign(chg)}</span>${ranks[0].get(sym) || !ranks[1].get(sym) ? rk(0, 'Gainers') : rk(1, 'Losers')}</div>
         <div class="chip" title="Shares traded today"><small>Volume</small><span class="val">${shares(st.v)}</span>${rk(2, 'Most Active')}</div>
         <div class="chip" title="Reddit mentions in the last 24 hours, and the change from the 24 hours before"><small>Buzz</small><span class="val">${count(st.m)}${surge ? `<span class="pct ${surge[0] === '▲' ? 'up' : surge[0] === '▼' ? 'down' : ''}">${surge}</span>` : ''}</span>${rk(3, 'Buzz')}</div>
       </div>
@@ -264,8 +267,8 @@ function indexCardHtml(sym, ix) {
     range = below <= 0.05 ? 'At its 52-week high' : `${gt(below)}% below its 52-week high · ${gt(Math.max(0, above))}% above its 52-week low`;
   }
   // Pre / AH line, like a stock tile's: the index is closed then, so the move is implied by its ETF (SPY, DIA, QQQ) and applied to the last regular level
-  const hasExt = !!(ix.ext && ix.ep != null && ix.ec != null), extName = ix.ext === 'pre' ? 'Pre' : 'AH';
-  const extTip = hasExt ? `${ix.ext === 'pre' ? 'Pre-market' : 'After-hours'} move, implied by ${ix.etf || 'its ETF'} trading (the index itself only trades 9:30 AM to 4:00 PM ET) and measured from the ${ix.ext === 'pre' ? 'last close' : 'close'}${ix.et ? '. Last trade ' + agoText(ix.et) : ''}` : '';
+  const hasExt = !!(ix.ext && ix.ep != null && ix.ec != null), [extName, extWord] = EXT[ix.ext] || EXT.post;
+  const extTip = hasExt ? `${extWord} move, implied by ${ix.etf || 'its ETF'} trading (the index itself only trades 9:30 AM to 4:00 PM ET) and measured from the ${ix.ext === 'post' ? 'close' : 'last close'}${ix.et ? '. Last trade ' + agoText(ix.et) : ''}` : '';
   const extLine = hasExt ? `<div class="pline ext" title="${esc(extTip)}"><i>${extName}</i><span class="px">${n2(ix.ep)}</span><span class="dlt ${upDown(ix.ec)}">${ix.ech == null ? '' : signed(ix.ech) + ' '}${sign(ix.ec)} ${tri(ix.ec)}</span></div>` : '';
   const img = ix.icon ? `<img src="${esc(fav(ix.icon))}" data-next="" data-sym="${esc(ix.code || sym.replace('^', ''))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="logoErr(this)">`
                       : `<div class="thumb-fallback">${esc(ix.code || sym.replace('^', ''))}</div>`;
@@ -276,7 +279,7 @@ function indexCardHtml(sym, ix) {
     </div>
     <div class="body">
       <div class="ticker-row"><p class="ticker"><a href="https://finance.yahoo.com/quote/${q}" target="_blank" rel="noopener noreferrer" title="Open ${esc(ix.n || sym)} on Yahoo Finance">${esc(ix.n || sym)}<span class="arrow" aria-hidden="true">↗</span></a></p></div>
-      <div class="pricebox"><div class="pline" title="${hasExt ? 'Regular-session level and change' + (ix.ext === 'pre' ? ' (the last close)' : '') : 'Index level and change since the previous close'}"><span class="px">${n2(ix.p)}</span>${pct == null ? '' : `<span class="dlt ${upDown(pct)}">${ix.ch == null ? '' : signed(ix.ch) + ' '}${sign(pct)} ${tri(pct)}</span>`}</div>${extLine}</div>
+      <div class="pricebox"><div class="pline" title="${hasExt ? 'Regular-session level and change' + (ix.ext === 'pre' || ix.ext === 'ovn' ? ' (the last close)' : '') : 'Index level and change since the previous close'}"><span class="px">${n2(ix.p)}</span>${pct == null ? '' : `<span class="dlt ${upDown(pct)}">${ix.ch == null ? '' : signed(ix.ch) + ' '}${sign(pct)} ${tri(pct)}</span>`}</div>${extLine}</div>
       <p class="name">${esc(ix.fn || ix.n || '')}${ix.pc != null ? ` · Prev ${n2(ix.pc)}` : ''}</p>
       ${range ? `<p class="why">${range}</p>` : ''}
       <div class="chips">${chip('Open', ix.op, 'Today’s opening level, and how far it was from the previous close')}${chip('High', ix.hi, 'Today’s high, and how far it is from the previous close')}${chip('Low', ix.lo, 'Today’s low, and how far it is from the previous close')}</div>
@@ -321,7 +324,7 @@ function render() {
   grid.innerHTML = list.length ? list.map(x => x.idx ? indexCardHtml(x.sym, x.st) : cardHtml(x.sym, x.st, x.sc, x.rank, tabDef, ranks)).join('')
     : `<div class="empty">${favOnly ? 'No favorites yet. Star a stock to pin it here.' : 'No stocks match this tab yet.'}</div>`;
   const f = board.filters || {};
-  $('foot').innerHTML = `Prices and movers from <a href="https://site.financialmodelingprep.com/">Financial Modeling Prep</a>; Reddit mention counts from <a href="https://apewisdom.io/">ApeWisdom</a>; index levels from Yahoo Finance. Data may be delayed and is for information only, not financial advice. Filters: price at least $${f.min_price ?? 5}, listed on ${esc((f.exchanges || []).join(', '))}, market cap at least ${money(f.min_market_cap)} and dollars traded at least ${money(f.min_dollar_volume)} (when known). A snapshot is taken every ${board.interval} minutes on business days from the pre-market open to the end of after-hours, and this page shows the latest one.${wins.length > 1 ? ' Time frames are measured back from it, so after a weekend or overnight the longer frames hold fewer snapshots.' : ''}`;
+  $('foot').innerHTML = `Prices and movers from <a href="https://site.financialmodelingprep.com/">Financial Modeling Prep</a>; Reddit mention counts from <a href="https://apewisdom.io/">ApeWisdom</a>; index levels from Yahoo Finance. Data may be delayed and is for information only, not financial advice. Filters: price at least $${f.min_price ?? 5}, listed on ${esc((f.exchanges || []).join(', '))}, market cap at least ${money(f.min_market_cap)} and dollars traded at least ${money(f.min_dollar_volume)} (when known). A snapshot is taken every ${board.interval} minutes on business days, from Sunday 9 PM to Friday 8 PM Eastern (overnight, pre-market, regular hours and after-hours; overnight a snapshot is only saved when prices changed), and this page shows the latest one.${wins.length > 1 ? ' Time frames are measured back from it, so after a weekend or overnight the longer frames hold fewer snapshots.' : ''}`;
 }
 
 function renderTabs() {

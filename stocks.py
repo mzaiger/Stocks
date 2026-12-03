@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Stock Board data builder.
 
-    python stocks.py run       take one snapshot (only inside the market session) and rebuild data/board.json
+    python stocks.py run       take one snapshot (only while the market trades: overnight, pre-market, regular hours or after-hours) and rebuild data/board.json
     python stocks.py rebuild   rebuild data/board.json from the saved snapshots (no API calls, no key needed)
     python stocks.py check     call each API once and print what came back (uses 7 FMP requests)
     python stocks.py demo      write fake snapshots + board into demo_data/ (open index.html?data=demo_data)
 
 FMP (secret FMP_Key): biggest gainers, biggest losers, most actives, company websites (profile), and when the plan allows it a screener / batch quote.
-Yahoo Finance (no key, unofficial): one batch quote per run for volume, market cap and change.
+Yahoo Finance (no key, unofficial): one batch quote per run for volume, market cap, change and the pre-market / after-hours / overnight price.
 Gemini (secret GEMINI_KEY, see why.py): a short 'why is it trending' line per stock, from recent headlines.
 ApeWisdom (no key): Reddit mention counts.
 Index tiles (S&P 500, Dow, Nasdaq): Yahoo quotes saved in state/indices.json, shown ahead of rank 1 (ranks 0.1, 0.2, 0.3); their pre-market / after-hours move is implied by SPY, DIA and QQQ.
@@ -46,6 +46,10 @@ FMP_LIMIT = int(os.environ.get("FMP_DAILY_LIMIT", "250"))               # FMP fr
 FMP_MARGIN = int(os.environ.get("FMP_MARGIN", "20"))                    # requests never spent
 SESSION_START = os.environ.get("SESSION_START", "04:00")                # ET, pre-market opens
 SESSION_END = os.environ.get("SESSION_END", "20:00")                    # ET, after-hours closes
+OVERNIGHT = os.environ.get("OVERNIGHT", "1") != "0"                     # also run the overnight session, 9 PM to 4 AM ET (Nasdaq / NYSE Arca 23x5 trading); OVERNIGHT=0 switches it off
+OVERNIGHT_FROM = os.environ.get("OVERNIGHT_FROM", "2026-12-06 21:00")   # ET: when overnight trading starts (Sunday evening, 6 Dec 2026). Earlier than this the old 4 AM to 8 PM window applies
+OFFHOURS_MIN = int(os.environ.get("FMP_OFFHOURS_MINUTES", "60"))        # outside the regular session FMP's three lists hardly move, so they are read only this often (minutes)
+LISTS_MAX_H = int(os.environ.get("LISTS_MAX_HOURS", "30"))              # saved FMP lists older than this are not re-used
 MIN_PRICE = float(os.environ.get("MIN_PRICE", "2.5"))                     # no penny stocks
 MIN_MCAP = float(os.environ.get("MIN_MARKET_CAP", "150000000"))         # applied when the market cap is known
 MIN_DVOL = float(os.environ.get("MIN_DOLLAR_VOLUME", "2500000"))        # price x volume, applied when volume is known
@@ -66,12 +70,25 @@ DATA = Path(os.environ.get("DATA_DIR", "data"))
 STATE = Path(os.environ.get("STATE_DIR", "state"))
 
 ET = ZoneInfo("America/New_York")
+
+
+def _ovn_from(s):
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime((s or "").strip(), fmt).replace(tzinfo=ET)
+        except ValueError:
+            pass
+    return datetime(2026, 12, 6, 21, 0, tzinfo=ET)
+
+
+OVN_FROM = _ovn_from(OVERNIGHT_FROM)
+SESSION_NAMES = {"ovn": "overnight", "pre": "pre-market", "reg": "regular session", "post": "after-hours"}
 UA = {"User-Agent": "stock-board/1.0"}
 FMP_BASE = "https://financialmodelingprep.com/stable"
 APE_URL = "https://apewisdom.io/api/v1.0/filter/{flt}/page/{page}"
 SYM_RE = re.compile(r"^[A-Z]{1,6}(-[A-Z]{1,2})?$")
 USAGE = {"date": "", "fmp": 0}
-RESERVE_AFTER = 0          # FMP requests kept back for the rest of today's runs (see run_cost)
+RESERVE_AFTER = 0          # FMP requests kept back for the rest of today's runs (see reserve_after)
 QUOTE_DONE = False         # this run's own quote call has been made (or is not needed)
 
 
@@ -168,30 +185,75 @@ def hm(s):
     return int(h) * 60 + int(m)
 
 
-def session_of(et):
-    """'pre', 'reg', 'post' or None for a datetime in Eastern time."""
-    if et.weekday() >= 5 or et.date() in holidays(et.year):
-        return None
+def overnight(et):
+    """True inside an overnight session, 9:00 PM to 4:00 AM ET, once OVERNIGHT_FROM has passed. Trades from 9 PM to midnight carry the NEXT day's trade date
+    and those from midnight to 4 AM carry today's, and the session exists only if that trade date is a business day. So it runs from Sunday 9 PM to Friday
+    4 AM, and a weekday holiday closes the market from 8 PM the evening before until 9 PM on the holiday itself (a Friday holiday: until Sunday 9 PM),
+    which is how Nasdaq and NYSE Arca set it."""
+    if not OVERNIGHT or et < OVN_FROM:
+        return False
     t = et.hour * 60 + et.minute
-    if hm(SESSION_START) <= t < 570:
-        return "pre"
-    if 570 <= t < 960:
-        return "reg"
-    if 960 <= t < hm(SESSION_END):
-        return "post"
-    return None
+    if t >= 21 * 60:
+        d = et.date() + timedelta(days=1)
+    elif t < 4 * 60:
+        d = et.date()
+    else:
+        return False
+    return d.weekday() < 5 and d not in holidays(d.year)
 
 
-def runs_after(et):
-    left = hm(SESSION_END) - (et.hour * 60 + et.minute)
-    return max(0, left // INTERVAL)
+def session_of(et):
+    """'ovn' (overnight), 'pre', 'reg', 'post' or None (closed) for a datetime in Eastern time."""
+    t = et.hour * 60 + et.minute
+    if et.weekday() < 5 and et.date() not in holidays(et.year):
+        if hm(SESSION_START) <= t < 570:
+            return "pre"
+        if 570 <= t < 960:
+            return "reg"
+        if 960 <= t < hm(SESSION_END):
+            return "post"
+    return "ovn" if overnight(et) else None
 
 
-def run_cost(meta, et):
-    """FMP requests every run needs: gainers, losers and most-actives (3), plus the screener slot (1) unless the plan was refused it today."""
+def budget_day(et):
+    """The day a request counts against: the trade date. It turns over at 8:30 PM ET, in the nightly pause when no run happens, so the 23-hour
+    session is not cut in two at midnight."""
+    return (et + timedelta(hours=3, minutes=30)).date()
+
+
+def lists_due(ses, now, last):
+    """Read FMP's gainers / losers / most-actives lists on this run? Always in the regular session, when they move. At any other time (pre-market,
+    after-hours, overnight) they hardly move, so they are read only every FMP_OFFHOURS_MINUTES; the prices on the tiles still refresh from Yahoo every run."""
+    if ses in (None, "reg") or last is None:
+        return True
+    return (now - last).total_seconds() >= (OFFHOURS_MIN - 0.4 * INTERVAL) * 60
+
+
+def plan_after(now, last):
+    """What the rest of today's runs (this one excluded) will need: (how many times the lists get read, how many runs).
+    `last` is when the lists were last read, this run included."""
+    day = budget_day(now.astimezone(ET))
+    end = (datetime(day.year, day.month, day.day, tzinfo=ET) + timedelta(minutes=hm(SESSION_END))).astimezone(timezone.utc)
+    pulls = runs = 0
+    t = now + timedelta(minutes=INTERVAL)
+    while t < end:
+        s = session_of(t.astimezone(ET))
+        if s:
+            runs += 1
+            if lists_due(s, t, last):
+                pulls += 1
+                last = t
+        t += timedelta(minutes=INTERVAL)
+    return pulls, runs
+
+
+def reserve_after(meta, now, last):
+    """FMP requests kept back for the rest of today's runs: 3 for every time the lists will be read (gainers, losers, most-actives), plus the
+    screener slot (1) for every run unless the plan was refused the screener today."""
     sm = (meta or {}).get("screener") or {}
-    blocked = sm.get("ok") is False and sm.get("day") == et.date().isoformat()
-    return 3 + (0 if blocked else 1)
+    blocked = sm.get("ok") is False and sm.get("day") == budget_day(now.astimezone(ET)).isoformat()
+    pulls, runs = plan_after(now, last)
+    return 3 * pulls + (0 if blocked else runs)
 
 
 def windows_for(i):
@@ -205,8 +267,8 @@ def windows_for(i):
 def load_usage(et):
     global USAGE
     u = read(STATE / "usage.json", {})
-    today = et.date().isoformat()
-    USAGE = {"date": today, "fmp": int(u.get("fmp", 0)) if u.get("date") == today else 0, "last": u.get("last", "")}
+    today = budget_day(et).isoformat()
+    USAGE = {"date": today, "fmp": int(u.get("fmp", 0)) if u.get("date") == today else 0, "last": u.get("last", ""), "tried": u.get("tried", "")}
 
 
 def save_usage():
@@ -321,7 +383,7 @@ def cache_entry(row, now):
 def fetch_universe(meta, et):
     """One screener call: volume and market cap for every stock that passes the filters. Returns (rows by symbol, complete)."""
     global QUOTE_DONE
-    today = et.date().isoformat()
+    today = budget_day(et).isoformat()
     sm = meta.setdefault("screener", {})
     if (sm.get("ok") is False and sm.get("day") == today) or not can_call():
         return {}, False
@@ -351,6 +413,44 @@ def yahoo_session():
     return sess
 
 
+EXT_LABEL = {"pre": "Pre", "post": "AH", "ovn": "ON"}                   # the badge on a tile for each extended-hours session
+EXT_FIELDS = (("pre", "preMarket"), ("post", "postMarket"), ("ovn", "overnightMarket"))
+
+
+def yahoo_quote(sess, symbols, crumb):
+    """One Yahoo batch quote request. overnightPrice=true asks for the overnight-session fields (overnightMarketPrice and friends); if Yahoo
+    rejects the parameter, the request is repeated without it so pre-market and after-hours still work."""
+    url = "https://query1.finance.yahoo.com/v7/finance/quote"
+    base = {"symbols": ",".join(symbols), "crumb": crumb}
+    r = sess.get(url, params={**base, "overnightPrice": "true"}, timeout=20)
+    if r.status_code in (400, 404):
+        r = sess.get(url, params=base, timeout=20)
+    return r
+
+
+def pick_ext(q):
+    """The newest extended-hours trade in a Yahoo quote: {"kind": "pre" / "post" / "ovn", "p": price, "pct": percent, "ch": points, "t": epoch seconds}, or None.
+    Pre-market, after-hours and overnight each have their own fields. The one traded most recently wins, as long as it came after the last regular-session
+    trade (an older one is from a previous day and is ignored). So overnight and at weekends the last after-hours trade stays shown, a stock that has traded
+    overnight shows that price, and pre-market replaces both once it starts. Nothing in the regular session.
+    Pre-market and after-hours use Yahoo's own change fields (against the last close). The overnight change is worked out against the regular price shown
+    above it, so all three are measured from the same base."""
+    if str(q.get("marketState") or "").upper() == "REGULAR":
+        return None
+    rt, base = num(q.get("regularMarketTime")), num(q.get("regularMarketPrice"))
+    best = None
+    for kind, f in EXT_FIELDS:
+        px, t = num(q.get(f + "Price")), num(q.get(f + "Time"))
+        if not px or px <= 0 or (t is not None and rt and t < rt):
+            continue
+        if best is None or (t or 0) > (best["t"] or 0):
+            pct, ch = num(q.get(f + "ChangePercent")), num(q.get(f + "Change"))
+            if base and (kind == "ovn" or pct is None):
+                pct, ch = (px / base - 1) * 100, px - base
+            best = {"kind": kind, "p": px, "pct": pct, "ch": ch, "t": t}
+    return best
+
+
 def fetch_yahoo(symbols, meta, now):
     """Price, change, volume and market cap for many symbols in ONE keyless request (Yahoo Finance's unofficial quote feed).
     Costs no FMP requests. Returns {sym: row}; {} if Yahoo refuses (then the FMP fallbacks run)."""
@@ -367,7 +467,7 @@ def fetch_yahoo(symbols, meta, now):
         if cr.status_code != 200 or not crumb or len(crumb) > 40 or " " in crumb or "<" in crumb:
             raise ValueError(f"no crumb (HTTP {cr.status_code})")
         for i in range(0, len(symbols), 100):
-            r = sess.get("https://query1.finance.yahoo.com/v7/finance/quote", params={"symbols": ",".join(symbols[i:i + 100]), "crumb": crumb}, timeout=20)
+            r = yahoo_quote(sess, symbols[i:i + 100], crumb)
             if r.status_code != 200:
                 raise ValueError(f"quote HTTP {r.status_code}")
             for q in (r.json().get("quoteResponse") or {}).get("result") or []:
@@ -375,23 +475,19 @@ def fetch_yahoo(symbols, meta, now):
                 if not sym:
                     continue
                 mc = num(q.get("marketCap"))
-                price, ext = num(q.get("regularMarketPrice")), None
-                rp = price                                                      # regular-session price (shown above the pre-market / after-hours price)
+                price = num(q.get("regularMarketPrice"))
+                rp = price                                                      # regular-session price (shown above the extended-hours price)
                 rc, rch = num(q.get("regularMarketChangePercent")), num(q.get("regularMarketChange"))     # regular-session change: percent and points
-                chg, ec, ech = rc, None, None
+                chg, ext, ec, ech = rc, None, None, None
                 state = str(q.get("marketState") or "").upper()
-                pre, post = num(q.get("preMarketPrice")), num(q.get("postMarketPrice"))
-                if state == "PRE" and pre:                                    # pre-market: change against the previous close
-                    price, ext, ec, ech = pre, "pre", num(q.get("preMarketChangePercent")), num(q.get("preMarketChange"))
-                elif state in ("POST", "POSTPOST", "CLOSED", "PREPRE") and post and not (
-                        num(q.get("postMarketTime")) and num(q.get("regularMarketTime")) and num(q.get("postMarketTime")) < num(q.get("regularMarketTime"))):
-                    # after-hours, and also overnight / weekends / holidays: the last after-hours trade stays shown until pre-market trades begin
-                    price, ext, ec, ech = post, "post", num(q.get("postMarketChangePercent")), num(q.get("postMarketChange"))
+                x = pick_ext(q)                                                 # the newest pre-market / after-hours / overnight trade, if there is one
+                if x:
+                    price, ext, ec, ech = x["p"], x["kind"], x["pct"], x["ch"]
                 if ext and ec is not None:
                     chg = ec                                                  # c = the change the RANKING uses: the extended-hours one while there is one
                 out[sym] = {"sym": sym, "n": (str(q.get("longName") or q.get("shortName") or "").strip()[:60] or None),
                             "x": (str(q.get("fullExchangeName") or q.get("exchange") or "").strip() or None),
-                            "p": price, "c": chg, "v": num(q.get("regularMarketVolume")), "mc": mc if mc and mc > 0 else None, "ext": ext, "rc": rc, "ec": ec, "rch": rch, "ech": ech, "rp": rp if ext else None}
+                            "p": price, "c": chg, "v": num(q.get("regularMarketVolume")), "mc": mc if mc and mc > 0 else None, "ext": ext, "rc": rc, "ec": ec, "rch": rch, "ech": ech, "rp": rp if ext else None, "ms": state, "ox": num(q.get("overnightMarketPrice"))}
     except Exception as e:                                                    # network, TLS, JSON or shape problems: all mean "not available"
         ym["fail_t"] = iso(now)
         print(f"  Yahoo batch quote not available ({type(e).__name__}{': ' + str(e)[:60] if isinstance(e, ValueError) else ''})")
@@ -500,27 +596,16 @@ def idx_from_chart(res, now, ses):
 
 
 def idx_ext(row, q):
-    """The index's pre-market / after-hours move, implied by its ETF (the index itself is closed then). The ETF quote is read the way
-    fetch_yahoo reads a stock's: pre-market only while the state is PRE and it has traded, the last after-hours trade kept overnight and on
-    weekends, one from before the last close ignored. Both moves are measured from the last regular-session level, as on Yahoo.
+    """The index's pre-market / after-hours / overnight move, implied by its ETF (the index itself is closed then). The ETF quote is read the way
+    fetch_yahoo reads a stock's (see pick_ext): the newest extended-hours trade, the last after-hours trade kept overnight and on weekends, one from before
+    the last close ignored. The move is applied to the last regular-session level, as on Yahoo.
     Returns the fields to add to the index row, or None in the regular session / when the ETF has no extended-hours trade."""
-    state = str(q.get("marketState") or "").upper()
-    pre, post = num(q.get("preMarketPrice")), num(q.get("postMarketPrice"))
-    rt, pt = num(q.get("regularMarketTime")), num(q.get("postMarketTime"))
-    if state == "PRE" and pre:
-        kind, px, pct, t = "pre", pre, num(q.get("preMarketChangePercent")), q.get("preMarketTime")
-    elif state in ("POST", "POSTPOST", "CLOSED", "PREPRE") and post and not (pt and rt and pt < rt):
-        kind, px, pct, t = "post", post, num(q.get("postMarketChangePercent")), q.get("postMarketTime")
-    else:
+    x = pick_ext(q)
+    if not x or x["pct"] is None or not row.get("p"):
         return None
-    base = num(q.get("regularMarketPrice"))
-    if pct is None and base:
-        pct = (px / base - 1) * 100
-    if pct is None or not row.get("p"):
-        return None
-    level = row["p"] * (1 + pct / 100)
-    out = {"ext": kind, "ep": round(level, 2), "ech": round(level - row["p"], 2), "ec": round(pct, 4), "etf": str(q.get("symbol") or "")}
-    when = idx_ts(t)
+    level = row["p"] * (1 + x["pct"] / 100)
+    out = {"ext": x["kind"], "ep": round(level, 2), "ech": round(level - row["p"], 2), "ec": round(x["pct"], 4), "etf": str(q.get("symbol") or "")}
+    when = idx_ts(x["t"])
     if when:
         out["et"] = iso(when)
     return out
@@ -542,7 +627,7 @@ def fetch_indices(meta, now, ses):
             cr = sess.get("https://query1.finance.yahoo.com/v1/test/getcrumb", timeout=15)
             crumb = cr.text.strip()
             if cr.status_code == 200 and crumb and len(crumb) <= 40 and " " not in crumb and "<" not in crumb:
-                r = sess.get("https://query1.finance.yahoo.com/v7/finance/quote", params={"symbols": ",".join(syms + etfs), "crumb": crumb}, timeout=20)
+                r = yahoo_quote(sess, syms + etfs, crumb)
                 if r.status_code == 200:
                     for q in (r.json().get("quoteResponse") or {}).get("result") or []:
                         sym = str(q.get("symbol") or "").upper()
@@ -577,7 +662,7 @@ def fetch_indices(meta, now, ses):
 
 def idx_text(d, row):
     """One index for the log: 'S&P 500 6,973.61 (+0.89%)', plus ' AH +0.12% via SPY' when it has an extended-hours move."""
-    ext = f" {'Pre' if row['ext'] == 'pre' else 'AH'} {row['ec']:+.2f}% via {row.get('etf', '?')}" if row.get("ext") and row.get("ec") is not None else ""
+    ext = f" {EXT_LABEL.get(row['ext'], 'AH')} {row['ec']:+.2f}% via {row.get('etf', '?')}" if row.get("ext") and row.get("ec") is not None else ""
     return f"{d['n']} {row['p']:,.2f} ({row.get('c', 0):+.2f}%){ext}"
 
 
@@ -615,7 +700,7 @@ def fetch_quotes(symbols, meta, now, et):
         return out
     q = meta.setdefault("q", {})
     bm = meta.setdefault("batch", {})
-    today = et.date().isoformat()
+    today = budget_day(et).isoformat()
     if not (bm.get("ok") is False and bm.get("day") == today) and can_call():
         data, st = fmp("batch-quote", symbols=",".join(symbols[:MAX_QUOTES]))
         rows = [x for x in (fmp_row(r) for r in data if isinstance(r, dict)) if x] if isinstance(data, list) else []
@@ -674,7 +759,7 @@ def importance_key(rows):
 
 def fetch_profiles(rows, meta, now, et):
     """Look up website and market cap of the most important tickers that are not cached yet, as far as the request budget allows."""
-    today = et.date().isoformat()
+    today = budget_day(et).isoformat()
     if meta.get("profile_dead") == today:
         return
     prof = read(STATE / "profiles.json", {})
@@ -696,7 +781,7 @@ def fetch_profiles(rows, meta, now, et):
 
 
 # ---------- one snapshot ----------
-def build_snapshot(now, ses, g_rows, l_rows, a_rows, buzz, meta, et):
+def build_snapshot(now, ses, g_rows, l_rows, a_rows, buzz, meta, et, stale=False):
     rows = {}
 
     def merge(r, **extra):
@@ -743,6 +828,10 @@ def build_snapshot(now, ses, g_rows, l_rows, a_rows, buzz, meta, et):
             if u.get("ext") and u.get("p") is not None:               # pre-market / after-hours price replaces the (regular-hours) list price
                 d["p"], d["ext"] = u["p"], u["ext"]
                 for k in ("c", "rc", "ec", "rp", "rch", "ech"):
+                    if u.get(k) is not None:
+                        d[k] = u[k]
+            elif stale:                                                # the list rows are old (FMP was not read this run, in the regular session): Yahoo's numbers are newer
+                for k in ("p", "c", "rc", "rch"):
                     if u.get(k) is not None:
                         d[k] = u[k]
             for k in ("v", "mc"):
@@ -1042,6 +1131,16 @@ def build_board():
 
 
 # ---------- commands ----------
+def read_lists():
+    """FMP's three lists as last read, from state/lists.json: {"t": time, "g": rows or None, "l": ..., "a": ...}; {} if there are none."""
+    d = read(STATE / "lists.json", {})
+    try:
+        parse_iso(d["t"])
+        return d
+    except (KeyError, TypeError, ValueError):
+        return {}
+
+
 def run():
     global RESERVE_AFTER, QUOTE_DONE
     now = datetime.now(timezone.utc)
@@ -1055,27 +1154,47 @@ def run():
         print("FMP_Key is not set. Add it as a GitHub secret named FMP_Key.")
         return 1
     load_usage(et)
-    if USAGE["fmp"] + 3 > FMP_LIMIT:
-        print(f"FMP budget used up for today ({USAGE['fmp']}/{FMP_LIMIT}).")
-        return 0
     if not force and USAGE["last"] and (now - parse_iso(USAGE["last"])).total_seconds() < INTERVAL * 0.4 * 60:
         print("The last run was less than 40% of an interval ago (a duplicate trigger?): skipping to protect the FMP limit.")
         return 0
+    saved = read_lists()
+    last_pull = parse_iso(saved["t"]) if saved else None
+    try:
+        tried = parse_iso(USAGE["tried"]) if USAGE.get("tried") else None     # when the lists were last asked for, even if that read failed
+    except ValueError:
+        tried = None
+    asked = max([t for t in (last_pull, tried) if t], default=None)
+    pull = lists_due(ses, now, asked)                           # the regular session: every run. Any other time: about once an hour (see lists_due)
+    if pull and USAGE["fmp"] + 3 > FMP_LIMIT:
+        print(f"FMP budget used up for today ({USAGE['fmp']}/{FMP_LIMIT}): the lists are not read again today.")
+        pull = False
     USAGE["last"] = iso(now)
+    if pull:
+        USAGE["tried"] = iso(now)
     QUOTE_DONE = False
     meta = read(STATE / "meta.json", {})
-    RESERVE_AFTER = run_cost(meta, et) * runs_after(et)
+    RESERVE_AFTER = reserve_after(meta, now, now if pull else asked)
     try:
-        g_rows = fmp_list("biggest-gainers")
-        l_rows = fmp_list("biggest-losers")
-        a_rows = fmp_list("most-actives")
-        if not g_rows and not l_rows and not a_rows:
-            print("All three FMP lists failed; no snapshot saved.")
-            return 1
+        g_rows = l_rows = a_rows = None
+        if pull:
+            g_rows = fmp_list("biggest-gainers")
+            l_rows = fmp_list("biggest-losers")
+            a_rows = fmp_list("most-actives")
+            if g_rows or l_rows or a_rows:
+                write(STATE / "lists.json", {"t": iso(now), "g": g_rows, "l": l_rows, "a": a_rows})
+        carried = False
+        if not (g_rows or l_rows or a_rows):                    # not read this run (they hardly move outside the regular session), or the read failed: use the saved ones
+            old = saved if saved and (now - last_pull) <= timedelta(hours=LISTS_MAX_H) else {}
+            g_rows, l_rows, a_rows = old.get("g"), old.get("l"), old.get("a")
+            if not (g_rows or l_rows or a_rows):
+                print("All three FMP lists failed and none are saved; no snapshot saved." if pull else "No FMP lists to work from (none saved, or too old); no snapshot saved.")
+                return 1 if pull else 0
+            carried = True
+            print(f"  FMP lists from {int((now - last_pull).total_seconds() // 60)} minutes ago re-used" + (" (the read failed)" if pull else "") + "; prices come from Yahoo.")
         buzz = fetch_buzz()
-        snap = build_snapshot(now, ses, g_rows, l_rows, a_rows, buzz, meta, et)
+        snap = build_snapshot(now, ses, g_rows, l_rows, a_rows, buzz, meta, et, stale=carried and ses == "reg")
         QUOTE_DONE = True
-        RESERVE_AFTER = run_cost(meta, et) * runs_after(et)         # the screener may have been refused during this run
+        RESERVE_AFTER = reserve_after(meta, now, now if pull else asked)         # the screener may have been refused during this run
         fetch_profiles(snap["rows"], meta, now, et)
         try:
             why.update(snap["rows"], now, STATE, importance_key(snap["rows"]))
@@ -1122,6 +1241,9 @@ def check():
     if not FMP_KEY:
         print("Set the FMP_Key environment variable first.")
         return 1
+    _et0 = datetime.now(timezone.utc).astimezone(ET)
+    print(f"Eastern time now: {_et0:%a %Y-%m-%d %H:%M}; session: {SESSION_NAMES.get(session_of(_et0), 'closed')}; overnight sessions " +
+          (f"start {OVN_FROM:%Y-%m-%d %H:%M} ET" if OVERNIGHT else "are switched off (OVERNIGHT=0)"))
     print("Checking the APIs (7 FMP requests)...")
     for name, path, params in [("biggest-gainers", "biggest-gainers", {}), ("biggest-losers", "biggest-losers", {}), ("most-actives", "most-actives", {}),
                                ("batch-quote", "batch-quote", {"symbols": "AAPL,MSFT"}), ("quote", "quote", {"symbol": "AAPL"}), ("profile", "profile", {"symbol": "AAPL"}),
@@ -1132,7 +1254,10 @@ def check():
         else:
             print(f"  {name}: HTTP {st}, {str(data)[:150] if data is not None else 'no data'}")
     y = fetch_yahoo(["AAPL", "MSFT"], {}, datetime.now(timezone.utc))
-    print("  Yahoo batch quote: " + (f"{len(y)} rows, AAPL price {y.get('AAPL', {}).get('p')} ({ {'pre': 'pre-market', 'post': 'after-hours'}.get(y.get('AAPL', {}).get('ext'), 'regular session') }), volume {y.get('AAPL', {}).get('v')}, market cap {y.get('AAPL', {}).get('mc')}" if y else "not available from here"))
+    print("  Yahoo batch quote: " + (f"{len(y)} rows, AAPL price {y.get('AAPL', {}).get('p')} ({ {'pre': 'pre-market', 'post': 'after-hours', 'ovn': 'overnight'}.get(y.get('AAPL', {}).get('ext'), 'regular session') }), volume {y.get('AAPL', {}).get('v')}, market cap {y.get('AAPL', {}).get('mc')}" if y else "not available from here"))
+    if y.get("AAPL"):
+        a = y["AAPL"]
+        print(f"  Yahoo session fields (AAPL): market state {a.get('ms') or '?'}; overnight price " + (f"{a['ox']}" if a.get("ox") else "none (nothing has traded overnight yet, or Yahoo does not send it)"))
     yc = fetch_yahoo_charts(["AAPL"], {}, datetime.now(timezone.utc))
     print(f"  Yahoo chart feed: " + (f"AAPL price {yc['AAPL']['p']}, change {yc['AAPL']['c']:.2f}%, volume {yc['AAPL']['v']}" if yc else "not available from here")
           + f"  (Chrome impersonation via curl_cffi: {'on' if creq else 'OFF - pip install curl_cffi'})")
@@ -1152,7 +1277,8 @@ def check():
 
 
 def demo():
-    global DATA, STATE
+    global DATA, STATE, OVN_FROM
+    OVN_FROM = datetime(2000, 1, 1, tzinfo=ET)                  # the demo always includes overnight sessions
     DATA, STATE = Path("demo_data"), Path("demo_state")
     for p in (DATA, STATE):
         shutil.rmtree(p, ignore_errors=True)
@@ -1185,7 +1311,7 @@ def demo():
             v["p"] = max(1.0, v["p"] * (1 + rnd.gauss(v["drift"] / 100, 0.25 * v["w"] / 10)))
             vol[s] += rnd.random() * 2.2e6 * v["w"] * (3 if session_of(et) == "reg" else 1)
             v["heat"] = max(5, v["heat"] * rnd.uniform(0.85, 1.2))
-        ext_tag = session_of(et) if session_of(et) in ("pre", "post") else None
+        ext_tag = session_of(et) if session_of(et) in ("pre", "post", "ovn") else None
         info = {s: {"n": names[s], "x": st[s]["x"], "mc": int(st[s]["cap"]), **({"ext": ext_tag, "ec": 0.0} if ext_tag else {}), "p": round(st[s]["p"], 2), "c": round((st[s]["p"] / prev_close[s] - 1) * 100, 2), "v": int(vol[s])} for s in st}
         if ext_tag:                                          # demo: split the change into a regular-session part and an extended-hours part
             for s_ in info:
@@ -1229,7 +1355,7 @@ def demo():
         if not row["live"]:                                                  # outside the regular session: a Pre or AH line like a stock tile has
             pct = rnd.uniform(-0.45, 0.55)
             level = row["p"] * (1 + pct / 100)
-            row.update(ext="pre" if dses == "pre" else "post", ep=round(level, 2), ech=round(level - row["p"], 2), ec=round(pct, 4),
+            row.update(ext=dses if dses in ("pre", "post", "ovn") else "post", ep=round(level, 2), ech=round(level - row["p"], 2), ec=round(pct, 4),
                        etf=d.get("etf", ""), et=iso(tnow - timedelta(minutes=2)))
         demo_idx[d["sym"]] = row
     write(STATE / "indices.json", demo_idx)
