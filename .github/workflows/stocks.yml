@@ -2,7 +2,8 @@ name: Update stocks
 
 on:
   # Timing comes from Google Apps Script (apps-script/Code.gs, function triggerStocks), which sends this event every 15 minutes
-  # during the market session. GitHub's own cron schedule is not used because it is not reliable.
+  # while a trading session is open (Sunday 9 PM to Friday 8 PM Eastern, with a pause from 8 to 9 PM). GitHub's own cron schedule
+  # is not used because it is not reliable.
   repository_dispatch:
     types: [trigger-stocks-pull]
   workflow_dispatch:
@@ -26,6 +27,9 @@ jobs:
     timeout-minutes: 10
     env:
       INTERVAL_MIN: "15"        # keep equal to the Apps Script trigger interval
+      OVERNIGHT: "1"            # 1 = also run the overnight session (9 PM to 4 AM ET, Nasdaq / NYSE Arca 23x5 trading); 0 = only 4 AM to 8 PM
+      OVERNIGHT_FROM: "2026-12-06 21:00"   # ET: when overnight trading starts. Keep equal to STOCKS_OVERNIGHT_FROM in apps-script/Code.gs
+      FMP_OFFHOURS_MINUTES: "60"           # outside the regular session FMP's lists hardly move: read them this often (minutes); prices still refresh every run
     steps:
       - uses: actions/checkout@v4
 
