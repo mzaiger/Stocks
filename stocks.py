@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Stock Board data builder.
 
-    python stocks.py run       take one snapshot (only while the market trades: overnight, pre-market, regular hours or after-hours) and rebuild data/board.json
-    python stocks.py rebuild   rebuild data/board.json from the saved snapshots (no API calls, no key needed)
-    python stocks.py check     call each API once and print what came back (uses 7 FMP requests)
-    python stocks.py demo      write fake snapshots + board into demo_data/ (open index.html?data=demo_data)
+    python stocks.py run       take one stock snapshot (only while the market trades: overnight, pre-market, regular hours or after-hours) and rebuild data/board.json;
+                               and one crypto snapshot (crypto.py: every run, crypto never closes) and rebuild data/crypto.json
+    python stocks.py rebuild   rebuild data/board.json and data/crypto.json from the saved snapshots (no API calls, no key needed)
+    python stocks.py check     call each API once and print what came back (uses 7 FMP requests; the crypto sources use none)
+    python stocks.py demo      write fake snapshots + boards (stocks and coins) into demo_data/ (open index.html?data=demo_data)
 
 FMP (secret FMP_Key): biggest gainers, biggest losers, most actives, company websites (profile), and when the plan allows it a screener / batch quote.
 Yahoo Finance (no key, unofficial): one batch quote per run for volume, market cap, change and the pre-market / after-hours / overnight price.
 Gemini (secret GEMINI_KEY, see why.py): a short 'why is it trending' line per stock, from recent headlines.
 ApeWisdom (no key): Reddit mention counts.
+Crypto (crypto.py): CoinGecko (CoinPaprika as the fallback) for coin prices, ApeWisdom's crypto list for buzz. Costs no FMP requests.
 Index tiles (S&P 500, Dow, Nasdaq): Yahoo quotes saved in state/indices.json, shown ahead of rank 1 (ranks 0.1, 0.2, 0.3); their pre-market / after-hours move is implied by SPY, DIA and QQQ.
 Each run saves one small snapshot in state/snaps/. The board is rebuilt from those snapshots, so every
 time frame (15 min ... 24 hours) is just a different slice of the same files.
@@ -32,6 +34,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+import crypto
 import why
 
 try:
@@ -1141,15 +1144,9 @@ def read_lists():
         return {}
 
 
-def run():
+def run_stocks(now, et, ses, force):
+    """The stock half of a run: one snapshot of the stock board. Only called while a market session is open (or when forced)."""
     global RESERVE_AFTER, QUOTE_DONE
-    now = datetime.now(timezone.utc)
-    et = now.astimezone(ET)
-    ses = session_of(et)
-    force = os.environ.get("FORCE") == "1"
-    if not ses and not force:
-        print(f"Market session closed ({et:%a %Y-%m-%d %H:%M} ET): nothing to do.")
-        return 0
     if not FMP_KEY:
         print("FMP_Key is not set. Add it as a GitHub secret named FMP_Key.")
         return 1
@@ -1231,15 +1228,40 @@ def run():
     return 0
 
 
+def run():
+    """One workflow run. The stock part only works while a market session is open (or when forced). The crypto part works on EVERY run, because
+    crypto never closes: on nights, weekends and holidays a run is crypto only."""
+    now = datetime.now(timezone.utc)
+    et = now.astimezone(ET)
+    ses = session_of(et)
+    force = os.environ.get("FORCE") == "1"
+    rc = 0
+    try:
+        if ses or force:
+            rc = run_stocks(now, et, ses, force)
+        else:
+            print(f"Market session closed ({et:%a %Y-%m-%d %H:%M} ET): stocks skipped.")
+    finally:
+        try:
+            crypto.run(datetime.now(timezone.utc), force)
+        except Exception as e:                      # crypto is an extra: it must never fail the stock run or keep it from finishing
+            print(f"Crypto step failed ({type(e).__name__}); continuing")
+    return rc
+
+
 def rebuild():
     b = build_board()
     print(f"Board rebuilt: {len(b['stocks'])} stocks, windows {b['windows']}, snapshots per window {b['snaps']}")
+    c = crypto.build_board() if crypto.ON else None
+    if c:
+        print(f"Crypto board rebuilt: {len(c['coins'])} coins, windows {c['windows']}, snapshots per window {c['snaps']}")
     return 0
 
 
 def check():
     if not FMP_KEY:
-        print("Set the FMP_Key environment variable first.")
+        print("Set the FMP_Key environment variable first (the stock checks need it). Checking crypto only:")
+        crypto.check()
         return 1
     _et0 = datetime.now(timezone.utc).astimezone(ET)
     print(f"Eastern time now: {_et0:%a %Y-%m-%d %H:%M}; session: {SESSION_NAMES.get(session_of(_et0), 'closed')}; overnight sessions " +
@@ -1273,6 +1295,8 @@ def check():
         print(f"  ApeWisdom: HTTP {st}, {len(res)} rows, fields: {', '.join(sorted(res[0]))}")
     else:
         print(f"  ApeWisdom: HTTP {st}, no usable data")
+    if crypto.ON:
+        crypto.check()
     return 0
 
 
@@ -1360,7 +1384,9 @@ def demo():
         demo_idx[d["sym"]] = row
     write(STATE / "indices.json", demo_idx)
     b = build_board()
-    print(f"Demo data written to {DATA}/board.json ({len(b['stocks'])} stocks, {len(times)} snapshots). "
+    crypto.set_dirs(DATA, STATE)                                 # the coins go into the same demo folders (demo_data/crypto.json, demo_state/crypto/)
+    n_coins = crypto.demo()
+    print(f"Demo data written to {DATA}/board.json ({len(b['stocks'])} stocks, {len(times)} snapshots) and {DATA}/crypto.json ({n_coins} coins). "
           f"Serve this folder and open index.html?data=demo_data")
     return 0
 

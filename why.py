@@ -7,6 +7,9 @@ By default EVERY stock on the board gets a fresh line on EVERY run (WHY_TTL_HOUR
 go back to asking only for stocks that have no line yet or a line that is 4 hours old.
 Headlines come from Yahoo Finance's ticker RSS feed, with Google News as the fallback. Neither needs a key.
 Descriptions live in state/why.json and are copied into data/board.json by stocks.py.
+
+Coins (crypto.py) use the same code: a row with "k": "c" gets its own wording (24-hour figures, "coin") and its own Gemini call, and its lines live
+in state/crypto/why.json.
 """
 from __future__ import annotations
 
@@ -78,11 +81,12 @@ def _rss(url):
     return out
 
 
-def headlines(sym, name, now):
-    """Up to NEWS_PER_STOCK recent headlines, newest first: [(title, source, datetime|None)]."""
+def headlines(sym, name, now, crypto=False):
+    """Up to NEWS_PER_STOCK recent headlines, newest first: [(title, source, datetime|None)]. crypto=True for a coin keyed like BTC-USD."""
     items = _rss(f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={quote_plus(sym)}&region=US&lang=en-US")
     if len(items) < 2:
-        q = quote_plus(f"{name or sym} {sym} stock when:3d")
+        base = sym[:-4] if crypto and sym.endswith("-USD") else sym
+        q = quote_plus(f"{name or base} {base} crypto when:3d" if crypto else f"{name or sym} {sym} stock when:3d")
         items = items + _rss(f"https://news.google.com/rss/search?q={q}&hl=en-US&gl=US&ceid=US:en")
     cutoff = now - timedelta(hours=NEWS_MAX_AGE_H)
     seen, out = set(), []
@@ -111,6 +115,8 @@ EXT_WORD = {"pre": "pre-market", "post": "after-hours", "ovn": "overnight"}
 
 
 def _material(sym, row, news, now):
+    if row.get("k") == "c":                                        # a coin (crypto.py)
+        return _material_coin(sym, row, news, now)
     bits = []
     pct = lambda v: f"{'up' if v >= 0 else 'down'} {abs(v):.1f}%"
     ext, rc, ec = row.get("ext"), row.get("rc"), row.get("ec")
@@ -131,6 +137,10 @@ def _material(sym, row, news, now):
     if row.get("m"):
         extra = f" ({'up' if row['m'] >= row.get('m24', 0) else 'down'} from {row['m24']} the day before)" if row.get("m24") else ""
         bits.append(f"{row['m']} Reddit mentions in 24 hours{extra}")
+    return _finish(bits, news, now)
+
+
+def _finish(bits, news, now):
     lines = [f"Figures: " + "; ".join(bits) + "."]
     if news:
         lines.append("Recent headlines (newest first):")
@@ -143,6 +153,29 @@ def _material(sym, row, news, now):
     else:
         lines.append("Recent headlines: none found.")
     return "\n".join(lines)
+
+
+def _price(p):
+    return f"{p:,.2f}" if p >= 1 else f"{p:.8f}".rstrip("0").rstrip(".")
+
+
+def _material_coin(sym, row, news, now):
+    """The figures for a coin: everything is over the last 24 hours, because crypto trades around the clock."""
+    bits = []
+    c = row.get("c")
+    if c is not None:
+        bits.append(f"{'up' if c >= 0 else 'down'} {abs(c):.1f}% in the last 24 hours" + (f" at ${_price(row['p'])}" if row.get("p") else ""))
+    if row.get("v"):
+        bits.append(f"trading volume ${_compact(row['v'])} in 24 hours")
+    if row.get("mc"):
+        bits.append(f"market cap ${_compact(row['mc'])}" + (f" (rank {row['mcr']} by market cap)" if row.get("mcr") else ""))
+    lists = [n for k, n in (("gr", "top gainers"), ("lr", "top losers"), ("ar", "most traded"), ("m", "most discussed on Reddit")) if k in row]
+    if lists:
+        bits.append("on the " + " and ".join(lists) + " list" + ("s" if len(lists) > 1 else ""))
+    if row.get("m"):
+        extra = f" ({'up' if row['m'] >= row.get('m24', 0) else 'down'} from {row['m24']} the day before)" if row.get("m24") else ""
+        bits.append(f"{row['m']} Reddit mentions in 24 hours{extra}")
+    return _finish(bits, news, now)
 
 
 def _prompt(entries):
@@ -168,6 +201,28 @@ def _prompt(entries):
     )
 
 
+def _prompt_coins(entries):
+    blocks = [f"=== COIN id={e['id']}: {e['sym']} ({e['name']}) ===\n{e['material']}" for e in entries]
+    return (
+        "You write one short line for a page that shows which cryptocurrencies are trending.\n\n"
+        f"There are {len(entries)} coins below. For each, write ONE or TWO short sentences (max 40 words) saying why "
+        "it is trending right now.\n\n"
+        "Rules:\n"
+        "- Use only the material shown under that coin. Do not invent news, numbers, dates or background.\n"
+        "- If the headlines explain the move (an exchange listing, a protocol upgrade, a hack, an ETF decision, a court ruling, a large transfer...), say "
+        "what happened in your own words. Do not copy headlines.\n"
+        "- If the headlines do not explain it, say plainly that no clear news was found and describe the move from "
+        "the figures, for example: \"Up 6% in 24 hours on heavy trading volume with no clear news in the headlines.\"\n"
+        "- Crypto trades around the clock, so the figures cover the last 24 hours, not a trading day.\n"
+        "- If something is unconfirmed, say \"reportedly\".\n"
+        "- No predictions and no advice: never say buy, sell, or that a price will rise or fall.\n"
+        "- Do not mix up coins: each answer must come from its own coin's material.\n"
+        "- Plain language. No hashtags, emojis or all-caps shouting. Do not start with the ticker.\n\n"
+        "Return JSON only, one entry per coin id:\n"
+        "{\"coins\": [{\"id\": 1, \"description\": \"...\"}]}\n\n" + "\n\n".join(blocks)
+    )
+
+
 # ---------- Gemini ----------
 class ModelUnavailable(Exception):
     pass
@@ -176,7 +231,7 @@ class ModelUnavailable(Exception):
 def _parse(raw):
     try:
         data = json.loads(raw)
-        rows = data["stocks"] if isinstance(data, dict) else data
+        rows = (data.get("stocks") or data.get("coins")) if isinstance(data, dict) else data
         out = {}
         for row in rows:
             d = str(row.get("description") or "").strip()
@@ -249,14 +304,15 @@ def stale(entry, now):
     return not entry or not entry.get("d") or (now - _parse_iso(entry["t"])).total_seconds() >= WHY_TTL_HOURS * 3600
 
 
-def update(rows, now, state_dir, order=None):
+def update(rows, now, state_dir, order=None, limit=None):
     """Write a 'why trending' line for the stocks in `rows` that have none or an old one. Returns {sym: {"d": text, "t": iso}}.
-    rows = {sym: snapshot row}; order = function(sym) used to sort the most important stocks first."""
+    rows = {sym: snapshot row} (a row with "k": "c" is a coin); order = function(sym) used to sort the most important stocks first;
+    limit = how many to ask for in the one call (default WHY_MAX)."""
     path = Path(state_dir) / "why.json"
     cache = _read(path, {})
     cache = {s: e for s, e in cache.items() if isinstance(e, dict) and e.get("t") and (now - _parse_iso(e["t"])).days < KEEP_DAYS}
     syms = sorted(rows, key=order) if order else sorted(rows)
-    targets = [s for s in syms if stale(cache.get(s), now)][:WHY_MAX]
+    targets = [s for s in syms if stale(cache.get(s), now)][:limit or WHY_MAX]
     if not targets or not os.environ.get("GEMINI_KEY", "").strip():
         if targets:
             print("  GEMINI_KEY not set - no 'why trending' lines.")
@@ -264,15 +320,16 @@ def update(rows, now, state_dir, order=None):
         return cache
     def gather(sym):
         time.sleep(0.15)                                           # be polite to the feeds
-        return headlines(sym, rows[sym].get("n"), now)
+        return headlines(sym, rows[sym].get("n"), now, crypto=rows[sym].get("k") == "c")
 
     with ThreadPoolExecutor(max_workers=max(1, NEWS_WORKERS)) as pool:
         news_by_sym = list(pool.map(gather, targets))
-    entries = [{"id": i, "sym": s, "name": rows[s].get("n") or s, "material": _material(s, rows[s], news, now)}
+    entries = [{"id": i, "sym": s, "name": rows[s].get("n") or s, "k": rows[s].get("k"), "material": _material(s, rows[s], news, now)}
                for i, (s, news) in enumerate(zip(targets, news_by_sym), 1)]
-    print(f"Asking Gemini once: a 'why trending' line for {len(entries)} stock(s) "
+    coins = all(e["k"] == "c" for e in entries)                    # crypto.py asks for coins only, the stock side for stocks only
+    print(f"Asking Gemini once: a 'why trending' line for {len(entries)} {'coin' if coins else 'stock'}(s) "
           f"({sum('none found' not in e['material'] for e in entries)} with headlines)...")
-    result, model = _gemini(_prompt(entries))
+    result, model = _gemini(_prompt_coins(entries) if coins else _prompt(entries))
     for e in entries:
         d = result.get(e["id"])
         if d:

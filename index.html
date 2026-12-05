@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=0.75">
-<title>Stock Board</title>
+<title>Stock &amp; Crypto Board</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ctext y=%27.9em%27 font-size=%2790%27%3E%F0%9F%93%88%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -35,7 +35,7 @@
   .tabs.sources .tab-btn { font-size:14px; padding:8px 18px; }
   .timeframes { display:flex; flex-direction:column; align-items:stretch; gap:6px; max-width:100%; }
   @media (max-width:520px) { .tabs.sources .tab-btn { padding:8px 10px; font-size:13px; } #tabs .tab-btn { padding:7px 8px; font-size:12px; } }
-  .sortbox { display:flex; align-items:center; justify-content:space-between; flex:1 1 auto; gap:8px 16px; font-family:'IBM Plex Mono',monospace; font-size:12px; color:var(--text-dim); }
+  .sortbox { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; flex:1 1 auto; gap:8px 16px; font-family:'IBM Plex Mono',monospace; font-size:12px; color:var(--text-dim); }
   .sgrp { display:flex; align-items:center; gap:8px; }
   @media (max-width:700px) { .sortbox { flex-basis:100%; } }
   .count { font-family:'IBM Plex Mono',monospace; color:var(--text-dim); font-size:12px; margin:0 0 12px; line-height:1.5; }
@@ -87,6 +87,7 @@
   .chip .rk.up { color:var(--up); } .chip .rk.down { color:var(--down); }
   .when .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--text-dim); margin-right:6px; vertical-align:.5px; }
   .when .dot.live { background:var(--up); }
+  .kind { font-family:'IBM Plex Mono',monospace; font-size:10.5px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:#A15C00; border:1px solid var(--line); background:var(--panel); border-radius:5px; padding:1px 6px; white-space:nowrap; align-self:center; }
   .empty { text-align:center; padding:70px 20px; color:var(--text-dim); font-family:'IBM Plex Mono',monospace; font-size:13px; grid-column:1/-1; line-height:1.6; }
   .foot { margin-top:28px; padding-top:14px; border-top:1px solid var(--line); font-size:12px; line-height:1.6; color:var(--text-dim); }
   @media (max-width:700px) { .pline .px { font-size:18px; } .chip .rk { font-size:14.5px; } .links .arrow { display:none; } .thumb-wrap { height:118px; } .thumb-wrap img, .thumb-fallback { width:80px; height:80px; } header, main { padding-left:14px; padding-right:14px; } .grid { grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:10px; } .ticker { font-size:19px; } .chip { font-size:13px; } }
@@ -96,11 +97,11 @@
 <body>
 <header>
   <div class="eyebrow-row">
-    <p class="eyebrow">Stock Board · Gainers · Losers · Most Active · Buzz</p>
+    <p class="eyebrow">Stock &amp; Crypto Board · Gainers · Losers · Most Active · Buzz</p>
     <div class="updated-row"><span id="lastUpdated">Last updated: —</span><button class="refresh-btn" id="refreshBtn" type="button">Refresh</button></div>
   </div>
-  <h1>Stock Board</h1>
-  <p class="sub">Stocks that are moving, heavily traded and talked about, from the latest snapshot (taken every 15 minutes on business days, from Sunday 9 PM to Friday 8 PM Eastern: overnight, pre-market, regular hours and after-hours). <b>Gainers</b> are the biggest gains, <b>Losers</b> the biggest drops, <b>Most Active</b> the heaviest trading, <b>Buzz</b> the most Reddit mentions. The <b>All</b> tab only lists stocks that are on <b>at least 2 of the 4 rankings</b>. Sort by <b>Newest</b> (stocks that started trending most recently, shown as “35m ago” on each tile) or by <b>Ranking</b>. Each tile has a short AI summary of why the stock is trending, rewritten on every update from recent headlines. The <b>All</b> tab starts with the <b>S&amp;P 500, Dow and Nasdaq</b>, pinned above the ranked stocks. Star a stock to keep it handy. Small and penny stocks are filtered out.</p>
+  <h1>Stock &amp; Crypto Board</h1>
+  <p class="sub">Stocks and crypto coins that are moving, heavily traded and talked about, from the latest snapshot (stocks every 15 minutes on business days, from Sunday 9 PM to Friday 8 PM Eastern: overnight, pre-market, regular hours and after-hours; coins every 15 minutes around the clock, weekends included). <b>Gainers</b> are the biggest gains, <b>Losers</b> the biggest drops, <b>Most Active</b> the heaviest trading, <b>Buzz</b> the most Reddit mentions; for coins the change and the trading are over the last 24 hours. The <b>All</b> tab only lists stocks and coins that are on <b>at least 2 of the 4 rankings</b>. <b>Show</b> switches between both, only <b>Stocks</b> or only <b>Crypto</b>. Sort by <b>Newest</b> (what started trending most recently, shown as “35m ago” on each tile) or by <b>Ranking</b>. Each tile has a short AI summary of why the stock or coin is trending, rewritten on every update from recent headlines. The <b>All</b> tab starts with the <b>S&amp;P 500, Dow and Nasdaq</b>, pinned above the ranked stocks. Star a stock or coin to keep it handy. Small and penny stocks and small coins are filtered out.</p>
 </header>
 <main>
   <div class="controls">
@@ -111,6 +112,12 @@
         <span>Sort</span>
         <button class="sort-btn" data-sort="newest" type="button">Newest</button>
         <button class="sort-btn" data-sort="rank" type="button">Ranking</button>
+      </div>
+      <div class="sgrp">
+        <span>Show</span>
+        <button class="sort-btn" data-kind="all" type="button" title="Stocks and crypto coins together">Both</button>
+        <button class="sort-btn" data-kind="stock" type="button">Stocks</button>
+        <button class="sort-btn" data-kind="crypto" type="button">Crypto</button>
       </div>
       <div class="sgrp">
         <span>Filter</span>
@@ -124,11 +131,11 @@
 </main>
 <script>
 const TABS = [
-  { k: 'all',  l: 'All',         i: 4, short: 'average score, stocks on at least 2 of the 4 rankings', hint: 'Average of the price-move (Gainers or Losers), Most Active and Buzz scores, weighted evenly. A stock must be on at least 2 of the 4 rankings' },
-  { k: 'gain', l: 'Gainers',     i: 0, short: 'price gain', hint: 'Price gain since the previous close, for any stock on the board up 1% or more (100 = up 50% or more)' },
-  { k: 'loss', l: 'Losers',      i: 1, short: 'price drop', hint: 'Price drop since the previous close, for any stock on the board down 1% or more (100 = down 50% or more)' },
-  { k: 'act',  l: 'Most Active', i: 2, short: 'dollars traded', hint: 'Dollars traded, for stocks on the most-active list ($1M = 0, $10B = 100)' },
-  { k: 'buzz', l: 'Buzz',        i: 3, short: 'Reddit mentions', hint: 'Reddit mentions in the last 24 hours, relative to the most-mentioned stock' },
+  { k: 'all',  l: 'All',         i: 4, short: 'average score, on at least 2 of the 4 rankings', hint: 'Average of the price-move (Gainers or Losers), Most Active and Buzz scores, weighted evenly. A stock or coin must be on at least 2 of the 4 rankings' },
+  { k: 'gain', l: 'Gainers',     i: 0, short: 'price gain', hint: 'Price gain since the previous close (coins: over the last 24 hours), for any stock or coin on the board that is up enough to count as a mover: 1% for stocks, 2% for coins (100 = up 50% or more)' },
+  { k: 'loss', l: 'Losers',      i: 1, short: 'price drop', hint: 'Price drop since the previous close (coins: over the last 24 hours), for any stock or coin on the board that is down enough to count as a mover: 1% for stocks, 2% for coins (100 = down 50% or more)' },
+  { k: 'act',  l: 'Most Active', i: 2, short: 'dollars traded', hint: 'Dollars traded (coins: in the last 24 hours), for stocks and coins on the most-active list ($1M = 0, $10B = 100)' },
+  { k: 'buzz', l: 'Buzz',        i: 3, short: 'Reddit mentions', hint: 'Reddit mentions in the last 24 hours, relative to the most-mentioned stock (coins: the most-mentioned coin)' },
 ];
 const SESSIONS = { ovn: 'Overnight', pre: 'Pre-market', reg: 'Market open', post: 'After-hours', closed: 'Market closed' };
 const EXT = { pre: ['Pre', 'Pre-market'], post: ['AH', 'After-hours'], ovn: ['ON', 'Overnight'] };      // badge and name of each extended-hours session
@@ -139,10 +146,11 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ESC[c]);
 const pref = (k, f) => { try { return localStorage.getItem(k) ?? f; } catch { return f; } };
 const setPref = (k, v) => { try { localStorage.setItem(k, String(v)); } catch {} };
 
-let board = null, wins = [], rendered = 0;
+let board = null, coins = null, wins = [], rendered = 0;
 let tab = pref('stocks_tab', 'all'); if (!TABS.some(t => t.k === tab)) tab = 'all';
 let win = parseInt(pref('stocks_win', '60'), 10);
 let favOnly = pref('stocks_favonly', '0') === '1';
+let kind = pref('stocks_kind', 'all'); if (!['all', 'stock', 'crypto'].includes(kind)) kind = 'all';       // Show: both, only stocks or only coins
 let sort = pref('stocks_sort', 'rank'); if (sort !== 'newest' && sort !== 'rank') sort = 'rank';
 let favs = new Set((() => { try { const a = JSON.parse(pref('stocks_favs', '[]')); return Array.isArray(a) ? a.filter(x => typeof x === 'string') : []; } catch { return []; } })());
 
@@ -161,16 +169,19 @@ async function getJson(url) {
   try { const r = await fetch(`${url}?v=${Date.now()}`, { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch { return null; }
 }
 async function loadData() {
-  const d = await getJson(`${DIR}/board.json`);
+  const [d, c] = await Promise.all([getJson(`${DIR}/board.json`), getJson(`${DIR}/crypto.json`)]);       // crypto.json is written by every run, the stock board only while a market session is open
   board = d && d.stocks ? d : null;
-  wins = board ? (board.windows || []) : [];
+  coins = c && c.coins ? c : null;
+  wins = board ? (board.windows || []) : coins ? (coins.windows || []) : [];
   if (wins.length && !wins.includes(win)) win = wins[0];              // by default the board has one time frame: the latest snapshot
   showStatus();
 }
 function showStatus() {
   // overnight a snapshot is only saved when something changed, so also say when the data was last checked
   const checked = board && board.updated && board.asof && new Date(board.updated) - new Date(board.asof) > 20 * 60000 ? ` · checked ${ago(board.updated)}` : '';
-  $('lastUpdated').textContent = board && board.asof ? `Latest snapshot: ${etTime(board.asof)} · ${SESSIONS[board.session] || ''} · ${ago(board.asof)}${checked}` : 'Last updated: not yet';
+  const crypto = coins && coins.asof ? ` · Crypto ${ago(coins.asof)}` : '';
+  $('lastUpdated').textContent = board && board.asof ? `Latest snapshot: ${etTime(board.asof)} · ${SESSIONS[board.session] || ''} · ${ago(board.asof)}${checked}${crypto}`
+    : coins && coins.asof ? `Crypto snapshot: ${etTime(coins.asof)} · ${ago(coins.asof)}` : 'Last updated: not yet';
 }
 
 function safeUrl(u) { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x : null; } catch { return null; } }
@@ -289,42 +300,98 @@ function indexCardHtml(sym, ix) {
   </article>`;
 }
 
+// ---- crypto tiles: crypto.json "coins", keyed like Yahoo Finance's symbols ("BTC-USD"). Crypto never closes, so the change, volume and market cap are over the last 24 hours ----
+const isCoin = s => /-USD$/.test(s);
+const cfmt = v => {                                                       // prices run from $0.00001 to $100,000: keep about 3 significant digits on the small ones
+  const a = Math.abs(v), d = a >= 1 ? 2 : a >= 0.01 ? 4 : a > 0 ? Math.min(10, 2 - Math.floor(Math.log10(a))) : 2;
+  return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+};
+const cusd = v => v == null ? '—' : '$' + cfmt(v);
+const cpts = v => v == null ? '' : (v > 0 ? '+' : '') + cfmt(v);
+const favicon = d => `https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=128`;
+const iconLink = (href, src, name) => `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" title="${esc(name)}" aria-label="${esc(name)}"><img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(document.createTextNode('${name[0]}'))"><span class="arrow">↗</span></a>`;
+function coinCardHtml(sym, st, sc, rank, tabDef, ranks) {
+  const base = sym.replace(/-USD$/, ''), q = encodeURIComponent(sym);
+  const site = st.web ? safeUrl(st.web) : null, logo = st.img ? safeUrl(st.img) : null;
+  const imgSrc = logo ? logo.href : site ? favicon(site.hostname) : '', imgNext = logo && site ? favicon(site.hostname) : '';       // coin logo -> website favicon -> letters
+  const thumb = imgSrc ? `<img src="${esc(imgSrc)}" data-next="${esc(imgNext)}" data-sym="${esc(base.slice(0, 4))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="logoErr(this)">`
+                       : `<div class="thumb-fallback">${esc(base.slice(0, 4))}</div>`;
+  const links = [];
+  if (site) links.push(iconLink(site.href, favicon(site.hostname), 'Official website'));
+  if (st.id) links.push(iconLink(`https://www.coingecko.com/en/coins/${encodeURIComponent(st.id)}`, favicon('coingecko.com'), 'CoinGecko'));
+  links.push(iconLink(`https://finance.yahoo.com/quote/${q}`, favicon('finance.yahoo.com'), 'Yahoo Finance'),
+             iconLink(`https://www.tradingview.com/symbols/${encodeURIComponent(base)}USD/`, favicon('tradingview.com'), 'TradingView'),
+             iconLink(`https://www.reddit.com/search/?q=${encodeURIComponent((st.n || base) + ' crypto')}`, favicon('reddit.com'), 'Reddit'));
+  const surge = st.m != null && st.m24 != null ? (st.m24 === 0 ? (st.m > 0 ? 'new' : '') : `${st.m >= st.m24 ? '▲' : '▼'}${Math.abs(Math.round((st.m / st.m24 - 1) * 100))}%`) : '';
+  const arrow = v => v > 0 ? '▲' : v < 0 ? '▼' : '';
+  const cls = v => v > 0 ? 'up' : v < 0 ? 'down' : '';
+  const chg = st.c;
+  const priceBox = `<div class="pricebox"><div class="pline" title="Price and change over the last 24 hours (crypto trades around the clock)"><span class="px">${cusd(st.p)}</span>${chg == null ? '' : `<span class="dlt ${cls(chg)}">${st.rch == null ? '' : cpts(st.rch) + ' '}${sign(chg)} ${arrow(chg)}</span>`}</div></div>`;
+  const rk = (i, what) => `<span class="rk" title="Rank on the ${what} tab">${ranks[i].get(sym) ? '#' + ranks[i].get(sym) : '—'}</span>`;
+  return `<article class="card coin${sc ? '' : ' ghost'}">
+    <div class="thumb-wrap">${thumb}
+      <label class="fav-toggle" title="Favorite"><input type="checkbox" class="fav-input" data-sym="${esc(sym)}" ${favs.has(sym) ? 'checked' : ''}><span class="fav-star">★</span></label>
+      ${rank ? `<div class="rank-pill" title="${esc(tabDef.hint)}">#${rank}</div>` : ''}
+    </div>
+    <div class="body">
+      <div class="ticker-row"><p class="ticker"><a href="https://finance.yahoo.com/quote/${q}" target="_blank" rel="noopener noreferrer" title="Open ${esc(sym)} on Yahoo Finance">${esc(base)}<span class="arrow" aria-hidden="true">↗</span></a></p><span class="kind" title="Cryptocurrency: it trades around the clock, so the change and volume are over the last 24 hours">Crypto</span></div>
+      ${priceBox}
+      <p class="name" title="${st.mcr ? 'Market cap rank #' + st.mcr : ''}">${esc(st.n || '')}${st.mc ? ` · ${money(st.mc)}` : ''}</p>
+      ${st.why ? `<p class="why" title="${st.why_t ? 'Written ' + esc(agoText(st.why_t)) : ''}">${esc(st.why)}</p>` : ''}
+      <div class="chips">
+        <div class="chip" title="Price change over the last 24 hours, which Gainers and Losers are ranked on"><small>24h</small><span class="val ${cls(chg)}">${chg == null ? '—' : sign(chg)}</span>${ranks[0].get(sym) || !ranks[1].get(sym) ? rk(0, 'Gainers') : rk(1, 'Losers')}</div>
+        <div class="chip" title="Dollars traded in the last 24 hours"><small>Volume</small><span class="val">${money(st.v)}</span>${rk(2, 'Most Active')}</div>
+        <div class="chip" title="Reddit mentions in the last 24 hours, and the change from the 24 hours before"><small>Buzz</small><span class="val">${count(st.m)}${surge ? `<span class="pct ${surge[0] === '▲' ? 'up' : surge[0] === '▼' ? 'down' : ''}">${surge}</span>` : ''}</span>${rk(3, 'Buzz')}</div>
+      </div>
+      ${st.since ? `<p class="when" title="Trending since ${esc(whenText(st.since))}"><span class="ago" data-t="${esc(st.since)}">${esc(agoText(st.since))}</span></p>` : ''}
+      <div class="links" style="grid-template-columns:repeat(${links.length},minmax(0,1fr))">${links.join('')}</div>
+    </div>
+  </article>`;
+}
+
 function render() {
   const tabDef = TABS.find(t => t.k === tab);
   const grid = $('grid');
-  if (!board || !wins.length) {
+  if ((!board && !coins) || !wins.length) {
     grid.innerHTML = `<div class="empty">${location.protocol === 'file:' ? 'Browsers block this page from reading its data files when it is opened straight from disk. Open it through GitHub Pages, or run “python -m http.server” in this folder and visit http://localhost:8000.' : 'No data yet. Run the “Update stocks” workflow once (Actions tab). It only collects data while the market session is open, so tick “Run even when the market is closed” to test it.'}</div>`;
     $('count').textContent = ''; return;
   }
   const key = String(win);
-  const all = Object.entries(board.stocks).map(([sym, st]) => ({ sym, st, sc: st.s[key] || null }));
+  const stockAll = kind === 'crypto' || !board ? [] : Object.entries(board.stocks).map(([sym, st]) => ({ sym, st, sc: st.s[key] || null }));
+  const coinAll = kind === 'stock' || !coins ? [] : Object.entries(coins.coins).map(([sym, st]) => ({ sym, st, sc: (st.s && st.s[key]) || null, coin: true }));       // coins are scored like stocks, each against its own kind
+  const all = [...stockAll, ...coinAll];
   let list = all.filter(x => x.sc && x.sc[tabDef.i] != null && x.sc[tabDef.i] > 0)
     .sort((a, b) => b.sc[tabDef.i] - a.sc[tabDef.i] || (b.sc[4] || 0) - (a.sc[4] || 0) || a.sym.localeCompare(b.sym));
   list.forEach((x, i) => { x.rank = i + 1; });
   const ranks = [0, 1, 2, 3].map(i => new Map(all.filter(x => x.sc && (x.sc[i] || 0) > 0).sort((a, b) => b.sc[i] - a.sc[i] || a.sym.localeCompare(b.sym)).map((x, j) => [x.sym, j + 1])));
-  const n = list.length;
-  const idx = indexItems();                                               // S&P 500, Dow, Nasdaq: ranks 0.1, 0.2, 0.3 put them ahead of #1
+  const nCoin = list.filter(x => x.coin).length, n = list.length - nCoin;
+  const idx = kind === 'crypto' ? [] : indexItems();                                               // S&P 500, Dow, Nasdaq: ranks 0.1, 0.2, 0.3 put them ahead of #1
   const pin = (a, b) => (b.idx ? 1 : 0) - (a.idx ? 1 : 0) || (a.idx && b.idx ? a.rank - b.rank : 0);
   const bySince = (a, b) => pin(a, b) || (b.st.since || '').localeCompare(a.st.since || '') || (a.rank || 1e9) - (b.rank || 1e9) || a.sym.localeCompare(b.sym);
   const byRank = (a, b) => pin(a, b) || (a.rank || 1e9) - (b.rank || 1e9) || a.sym.localeCompare(b.sym);
   if (favOnly) {
     const inList = new Map(list.map(x => [x.sym, x]));
     const bySym = new Map([...all, ...idx].map(x => [x.sym, x]));
-    list = [...favs].map(sym => inList.get(sym) || bySym.get(sym) || { sym, st: {}, sc: null });
+    list = [...favs].filter(sym => kind === 'all' || (kind === 'crypto') === isCoin(sym)).map(sym => inList.get(sym) || bySym.get(sym) || { sym, st: {}, sc: null, coin: isCoin(sym) });
   }
   list.sort(sort === 'newest' ? bySince : byRank);
   const idxOn = !favOnly && tab === 'all' && idx.length > 0;               // the index tiles lead the All tab (and show on Favorites once starred)
   if (idxOn) list = [...idx, ...list];
-  const of = board.snaps[key] || 0;
+  const of = ((board || coins).snaps || {})[key] || 0;
   const frame = wins.length > 1 ? `last ${winLabel(win).toLowerCase()} (${of} snapshot${of === 1 ? '' : 's'})` : 'on the lists right now';
   const order = sort === 'newest' ? 'newest first' : `ranking: ${tabDef.short}`;
   $('count').textContent = favOnly
     ? `${list.length} favorite${list.length === 1 ? '' : 's'} · sorted by ${order}`
-    : `${n} stock${n === 1 ? '' : 's'} ${frame}${idxOn ? ` + ${idx.length} ${idx.length === 1 ? 'index' : 'indices'}` : ''} · sorted by ${order}`;
-  grid.innerHTML = list.length ? list.map(x => x.idx ? indexCardHtml(x.sym, x.st) : cardHtml(x.sym, x.st, x.sc, x.rank, tabDef, ranks)).join('')
-    : `<div class="empty">${favOnly ? 'No favorites yet. Star a stock to pin it here.' : 'No stocks match this tab yet.'}</div>`;
-  const f = board.filters || {};
-  $('foot').innerHTML = `Prices and movers from <a href="https://site.financialmodelingprep.com/">Financial Modeling Prep</a>; Reddit mention counts from <a href="https://apewisdom.io/">ApeWisdom</a>; index levels from Yahoo Finance. Data may be delayed and is for information only, not financial advice. Filters: price at least $${f.min_price ?? 5}, listed on ${esc((f.exchanges || []).join(', '))}, market cap at least ${money(f.min_market_cap)} and dollars traded at least ${money(f.min_dollar_volume)} (when known). A snapshot is taken every ${board.interval} minutes on business days, from Sunday 9 PM to Friday 8 PM Eastern (overnight, pre-market, regular hours and after-hours; overnight a snapshot is only saved when prices changed), and this page shows the latest one.${wins.length > 1 ? ' Time frames are measured back from it, so after a weekend or overnight the longer frames hold fewer snapshots.' : ''}`;
+    : `${[kind !== 'crypto' && `${n} stock${n === 1 ? '' : 's'}`, kind !== 'stock' && (coins || kind === 'crypto') && `${nCoin} coin${nCoin === 1 ? '' : 's'}`].filter(Boolean).join(' + ')} ${frame}${idxOn ? ` + ${idx.length} ${idx.length === 1 ? 'index' : 'indices'}` : ''} · sorted by ${order}`;
+  const none = favOnly ? 'No favorites yet. Star a stock or coin to pin it here.' : kind === 'crypto' && !coins ? 'No crypto data yet. Coins are collected on every run of the “Update stocks” workflow, around the clock: run it once (Actions tab) to fill this.'
+    : `No ${kind === 'crypto' ? 'coins' : kind === 'stock' ? 'stocks' : 'stocks or coins'} match this tab yet.`;
+  grid.innerHTML = list.length ? list.map(x => x.idx ? indexCardHtml(x.sym, x.st) : x.coin ? coinCardHtml(x.sym, x.st, x.sc, x.rank, tabDef, ranks) : cardHtml(x.sym, x.st, x.sc, x.rank, tabDef, ranks)).join('')
+    : `<div class="empty">${none}</div>`;
+  const f = (board && board.filters) || {};
+  const stockFoot = `Prices and movers from <a href="https://site.financialmodelingprep.com/">Financial Modeling Prep</a>; Reddit mention counts from <a href="https://apewisdom.io/">ApeWisdom</a>; index levels from Yahoo Finance. Data may be delayed and is for information only, not financial advice. Filters: price at least $${f.min_price ?? 5}, listed on ${esc((f.exchanges || []).join(', '))}, market cap at least ${money(f.min_market_cap)} and dollars traded at least ${money(f.min_dollar_volume)} (when known). A snapshot is taken every ${board.interval} minutes on business days, from Sunday 9 PM to Friday 8 PM Eastern (overnight, pre-market, regular hours and after-hours; overnight a snapshot is only saved when prices changed), and this page shows the latest one.${wins.length > 1 ? ' Time frames are measured back from it, so after a weekend or overnight the longer frames hold fewer snapshots.' : ''}`;
+  const cf = (coins && coins.filters) || {};
+  const cryptoFoot = `Coin data (prices, 24-hour changes, volumes, logos) provided by <a href="https://www.coingecko.com/">CoinGecko</a>; CoinPaprika is the fallback. Coin Reddit mentions from ApeWisdom's crypto list. Coin filters: market cap at least ${money(cf.min_market_cap)}, dollars traded in 24 hours at least ${money(cf.min_dollar_volume)}, a 24-hour move of at least ${cf.min_move ?? 2}% to count as a gainer or loser, no stablecoins or wrapped / staked copies. Crypto never closes, so a coin snapshot is taken every ${coins ? coins.interval : 15} minutes around the clock, weekends included.`;
+  $('foot').innerHTML = [kind !== 'crypto' && board ? stockFoot : '', kind !== 'stock' && coins ? cryptoFoot : ''].filter(Boolean).join(' ');
 }
 
 function renderTabs() {
@@ -332,6 +399,7 @@ function renderTabs() {
   $('tfWrap').hidden = wins.length < 2;
   $('tabs').innerHTML = wins.length > 1 ? wins.map(m => `<button class="tab-btn${m === win ? ' active' : ''}" data-win="${m}">${winLabel(m)}</button>`).join('') : '';
   document.querySelectorAll('[data-sort]').forEach(b => b.classList.toggle('active', b.dataset.sort === sort));
+  document.querySelectorAll('[data-kind]').forEach(b => b.classList.toggle('active', b.dataset.kind === kind));
   $('favBtn').classList.toggle('active', favOnly);
 }
 
@@ -345,6 +413,8 @@ function setup() {
     win = parseInt(b.dataset.win, 10); setPref('stocks_win', win); renderTabs(); render();
   });
   document.querySelector('.sortbox').addEventListener('click', e => {
+    const k = e.target.closest('[data-kind]');
+    if (k) { kind = k.dataset.kind; setPref('stocks_kind', kind); renderTabs(); render(); return; }
     const b = e.target.closest('[data-sort]'); if (!b) return;
     sort = b.dataset.sort; setPref('stocks_sort', sort); renderTabs(); render();
   });
