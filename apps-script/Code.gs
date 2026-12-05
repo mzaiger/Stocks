@@ -1,19 +1,15 @@
-// Stock Board: Google Apps Script timer for the "Update stocks" GitHub workflow.
+// Stock & Crypto Board: Google Apps Script timer for the "Update stocks" GitHub workflow.
 // Paste this whole file into your Apps Script project (script.google.com), save it, set the GITHUB_TOKEN
 // script property, and attach a time-driven trigger (every 15 minutes) to triggerStocks.
 // See README, "Timing (Google Apps Script)".
 
 const STOCKS_REPO = "mzaiger/Stocks";   // your GitHub repo: owner/repo
 
-// Your 15-minute trigger runs this one.
+// Your 15-minute trigger runs this one. It sends the event on EVERY tick, day and night, weekends and holidays included:
+// crypto never closes, so every run has crypto to do. The Python side (stocks.py, session_of) checks the real Eastern time and
+// skips the stock half when no stock session is open (overnight, pre-market, regular hours and after-hours; holidays and the
+// 8 to 9 PM pause included), so the stock schedule lives in one place only and there is nothing to keep in sync here.
 function triggerStocks() {
-  const p = Utilities.formatDate(new Date(), "America/New_York", "u-HH-mm").split("-").map(Number);   // u: 1 = Monday ... 7 = Sunday
-  const minutes = p[1] * 60 + p[2];
-  const open = p[0] <= 5 && minutes >= 4 * 60 && minutes < 20 * 60;   // Mon-Fri, 4:00 AM to 8:00 PM Eastern (market holidays are skipped by stocks.py)
-  if (!open) {
-    Logger.log("Market session closed: not dispatching.");
-    return;
-  }
   sendStocksDispatch_({ event_type: "trigger-stocks-pull" });
 }
 
